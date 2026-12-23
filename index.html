@@ -1,0 +1,625 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>春日森林小狐狸</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at top,#f5f5d8,#b6dec4 70%);color:#294c3b;font-family:"Microsoft JhengHei","Noto Sans TC",system-ui,sans-serif}
+main{width:min(100%,1120px);padding:16px}canvas{width:100%;display:block;image-rendering:pixelated;border-radius:12px;background:#c8ebd5} .frame{position:relative;border:5px solid #fff2d1;border-radius:18px;box-shadow:0 16px 45px #315c4655,0 0 0 2px #668e63;overflow:hidden}
+button{font:inherit;font-weight:700;color:#fff6df;background:#39684b;border:2px solid #e9d9a8;border-radius:10px;padding:10px 20px;cursor:pointer}button:hover{background:#487e59}button:focus-visible{outline:3px solid #e8a349}
+#pause{position:absolute;right:12px;top:12px;padding:5px 10px;font-size:14px}
+#overlay{position:absolute;inset:0;display:grid;place-items:center;background:#203b3080;padding:12px}
+#overlay[hidden],button[hidden]{display:none}article{width:min(480px,92%);text-align:center;background:#fff4d7;border:4px solid #628660;border-radius:18px;padding:clamp(12px,3vw,30px);box-shadow:0 8px 0 #294c3b55}
+h1{margin:0 0 10px;font-size:clamp(22px,4vw,42px);letter-spacing:.06em}p{white-space:pre-line;line-height:1.6;margin:8px 0 16px;font-size:clamp(13px,2vw,19px)}.actions{display:flex;justify-content:center;gap:8px;flex-wrap:wrap}
+p:empty{display:none}
+#results[hidden]{display:none}
+#results{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:16px 0 20px}
+.result-box{position:relative;border:3px solid #795333;border-radius:7px;background:repeating-linear-gradient(0deg,#eacb91 0 12px,#e2bd80 13px 14px,#efd39a 15px 25px);box-shadow:inset 0 0 0 2px #f8dfaa,0 3px 0 #a47847;padding:10px 6px;color:#503923}
+.result-box::before,.result-box::after{content:"";position:absolute;top:6px;width:5px;height:5px;background:#825a34;box-shadow:inset 1px 1px #f6daa0}
+.result-box::before{left:6px}.result-box::after{right:6px}
+.result-label{display:block;font-size:clamp(12px,2vw,16px);font-weight:700;color:#614329}
+.result-value{display:block;font-size:clamp(19px,3vw,28px);font-weight:800;line-height:1.3;font-variant-numeric:tabular-nums}
+.result-pair{display:grid;grid-template-columns:1fr 1fr;gap:4px;margin-top:5px}
+.result-pair>div+div{border-left:1px solid #a67a48}
+.result-caption{display:block;font-size:12px;font-weight:700;color:#614329}
+.result-pair .result-value{font-size:clamp(16px,2.5vw,23px);overflow-wrap:anywhere}
+footer{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:14px 4px;font-size:14px}#touch{display:flex;gap:8px}#touch button{touch-action:manipulation;padding:8px 14px}
+</style>
+</head>
+<body><main>
+<div class="frame">
+<canvas id="screen" width="960" height="540" aria-label="春日森林小狐狸遊戲"></canvas>
+<button id="pause" hidden>暫停</button>
+<div id="overlay"><article><h1 id="heading">春日森林小狐狸</h1><p id="description"></p><div id="results" hidden aria-label="遊戲成績"></div><div class="actions" id="actions"></div></article></div>
+</div>
+<footer><span>↑ 跳躍　·　空白鍵 衝刺　·　↓ 匍匐／快速落地　·　Esc / P 暫停</span><div id="touch"><button id="jump">跳躍</button><button id="dash">衝刺</button><button id="crouch">按住匍匐</button></div></footer>
+</main>
+<script>
+(()=>{
+const canvas=document.querySelector('#screen'),c=canvas.getContext('2d');
+const overlay=document.querySelector('#overlay'),heading=document.querySelector('#heading'),description=document.querySelector('#description'),actions=document.querySelector('#actions'),pause=document.querySelector('#pause');
+const results=document.querySelector('#results');
+const BEST_KEY='spring-fox-run-best-v1';
+let best={score:0,fruit:0,time:0,distance:0};
+try{
+ const saved=JSON.parse(localStorage.getItem(BEST_KEY)||'null');
+ if(saved)for(const key of Object.keys(best))if(Number.isFinite(saved[key])&&saved[key]>=0)best[key]=saved[key];
+}catch{}
+const W=960,H=540,G=424,START=120,BASE_SPEED=72,RATE=Math.log(1.2)/10,JUMP_VY=-410,GRAVITY=660,DASH_DISTANCE=125,JUMP_SPEED=88,DASH_SPEED=390,MAX_HEALTH=5,GRID=32,UNITS_PER_METER=10,SPECIAL_SPACING=1030,GOLD_INTERVAL=500*UNITS_PER_METER;
+c.imageSmoothingEnabled=false;
+const skyGradient=c.createLinearGradient(0,0,0,H);
+skyGradient.addColorStop(0,'#a9e4d4');skyGradient.addColorStop(1,'#f2efb9');
+const EASY_END=START+500*UNITS_PER_METER,PLANT_START=START+1000*UNITS_PER_METER;
+let gaps=[],roots=[],tunnels=[],plants=[],seeds=[],fruits=[],nextGoldBlock=0,nextChunk=0,nextSpecial=0,specialKind='tunnel',speed=BASE_SPEED,keyboardCrouch=false,touchCrouch=false;
+let lastRootX=-Infinity;
+let nextGoldTarget=0;
+let goldWindowMin=0,goldWindowMax=0;
+const GOLD_DENSE_BLOCKS=4,GOLD_LATE_MIN=1000*UNITS_PER_METER,GOLD_LATE_MAX=1500*UNITS_PER_METER;
+const ROOT_SPACING=30*UNITS_PER_METER;
+const LARGE_GAP_RUNOUT=40*UNITS_PER_METER;
+const DASH_BONUS=DASH_SPEED-BASE_SPEED;
+const speedAt=t=>BASE_SPEED*Math.exp(RATE*t);
+const crouching=()=> (keyboardCrouch||touchCrouch)&&fox.ground;
+let state='title',fox,health,elapsed,distance,score,fruitCount,cam,inv,flash,last=0,clock=0;
+let accumulator=0,previousPose=null,lastPrune=START;
+let tutorial=null,seenTypes=new Set(),timeScale=1;
+let fruitHint=null,fruitHintSeen=false;
+let jumpBuffer=0;
+const JUMP_BUFFER_SECONDS=.16;
+const PHYSICS_STEP=1/120;
+const rect=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(Math.round(x),Math.round(y),w,h)};
+function ellipse(x,y,rx,ry,color){c.fillStyle=color;c.beginPath();c.ellipse(x,y,rx,ry,0,0,Math.PI*2);c.fill()}
+function poly(points,color){c.fillStyle=color;c.beginPath();points.forEach(([x,y],i)=>i?c.lineTo(x,y):c.moveTo(x,y));c.closePath();c.fill()}
+function text(s,x,y,size,color,align='left'){c.font='700 '+size+'px "Microsoft JhengHei",system-ui,sans-serif';c.textAlign=align;c.textBaseline='middle';c.fillStyle=color;c.fillText(s,x,y)}
+function reset(){
+ accumulator=0;previousPose=null;lastPrune=START;
+ tutorial=null;seenTypes.clear();timeScale=1;
+ fruitHint=null;fruitHintSeen=false;
+ jumpBuffer=0;
+ lastRootX=-Infinity;
+ fox={x:START,y:G-16,vy:0,ground:true,dash:false,dashRemaining:0,dashTrail:0,drop:false,airSpeed:null,safe:START};
+ health=MAX_HEALTH;gaps=[];roots=[];tunnels=[];plants=[];seeds=[];fruits=[];nextGoldBlock=0;nextChunk=START+250+Math.random()*170;speed=BASE_SPEED;keyboardCrouch=touchCrouch=false;
+ nextGoldTarget=START+1200+Math.random()*(GOLD_INTERVAL-1400);
+ goldWindowMin=goldWindowMax=0;
+ nextSpecial=EASY_END+400+Math.random()*200;specialKind='tunnel';
+ elapsed=distance=score=fruitCount=cam=inv=flash=0;
+ generateCourse();
+}
+function generateCourse(){
+ while(nextChunk<fox.x+W*2){
+  let x=nextChunk,end=x,largeGap=false;
+  if(x<EASY_END){
+   // Wider, randomized spacing gives players time to learn each obstacle.
+   const roll=Math.random();
+   if(roll<.45&&x-lastRootX>=ROOT_SPACING){roots.push(x);lastRootX=x;end=x+27;fruits.push({x:x+35,y:G-82,got:false})}
+   else if(roll<.8){end=x+92;tunnels.push({x,end})}
+   else{end=x+48;gaps.push({x,end})}
+   fruits.push({x:end+45,y:G-16,got:false});
+   nextChunk=end+350+Math.random()*250;
+   continue;
+  }
+  // Reserve the next special obstacle's position before placing ordinary ones.
+  if(x+220>=nextSpecial){
+   x=nextSpecial;
+   if(specialKind==='tunnel'){end=x+92;tunnels.push({x,end})}
+   else{plants.push({x,fire:0});end=x+16}
+   // Alternate types, measuring the clear distance between their edges.
+   nextSpecial=end+(x<EASY_END?450+Math.random()*200:1100+Math.random()*300);
+   specialKind=nextSpecial<PLANT_START?'tunnel':specialKind==='tunnel'?'plant':'tunnel';
+  }else if(x-lastRootX>=ROOT_SPACING&&Math.random()<Math.min(.75,.42+Math.log(speed/BASE_SPEED)*.12)){
+   roots.push(x);lastRootX=x;end=x+27;
+   fruits.push({x:x+35,y:G-82,got:false});
+  }else{
+   largeGap=x>EASY_END&&nextSpecial>=x+160+LARGE_GAP_RUNOUT+100&&Math.random()<.45;
+   end=x+(largeGap?160:48);gaps.push({x,end});
+  }
+  const following=largeGap
+   ? end+LARGE_GAP_RUNOUT+Math.random()*100
+   : end+260+Math.random()*120;
+  fruits.push({x:end+45,y:G-16,got:false});
+  nextChunk=Math.max(nextChunk,following);
+ }
+ // Choose a target per block, then spawn only on clear ground ahead of the fox.
+ while(nextChunk>=nextGoldTarget+80){
+  const late=nextGoldBlock>=GOLD_DENSE_BLOCKS;
+  const begin=START+nextGoldBlock*GOLD_INTERVAL;
+  const candidates=[];
+  const low=Math.max(late?goldWindowMin:begin+40,fox.x+W+80);
+  const high=Math.min(late?goldWindowMax:begin+GOLD_INTERVAL-40,nextChunk-40);
+  for(let x=low;x<high;x+=32){
+   if(!gaps.some(g=>x>=g.x-40&&x<=g.end+40)&&
+      !roots.some(r=>Math.abs(x-r)<50)&&
+      !plants.some(p=>Math.abs(x-p.x)<55)&&
+      !tunnels.some(t=>x>=t.x-40&&x<=t.end+40)&&
+      !fruits.some(f=>Math.abs(x-f.x)<30))candidates.push(x);
+  }
+  let spawnedX=null;
+  if(candidates.length){
+   const x=candidates.reduce((a,b)=>Math.abs(b-nextGoldTarget)<Math.abs(a-nextGoldTarget)?b:a);
+   fruits.push({x,y:G-16,gold:true,got:false});
+   spawnedX=x;
+  }
+  if(late&&spawnedX===null&&nextChunk<goldWindowMax+80)break;
+  nextGoldBlock++;
+  if(nextGoldBlock<GOLD_DENSE_BLOCKS){
+   nextGoldTarget=START+nextGoldBlock*GOLD_INTERVAL+200+Math.random()*(GOLD_INTERVAL-400);
+  }else{
+   const anchor=late?(spawnedX??goldWindowMax):START+GOLD_DENSE_BLOCKS*GOLD_INTERVAL;
+   goldWindowMin=anchor+GOLD_LATE_MIN;goldWindowMax=anchor+GOLD_LATE_MAX;
+   nextGoldTarget=goldWindowMin+Math.random()*(goldWindowMax-goldWindowMin);
+  }
+ }
+ if(fox.x-lastPrune>=128){
+  const behind=fox.x-W;
+  gaps=gaps.filter(g=>g.end>behind);roots=roots.filter(x=>x>behind);tunnels=tunnels.filter(g=>g.end>behind);plants=plants.filter(p=>p.x>behind);fruits=fruits.filter(f=>f.x>behind&&!f.got);
+  lastPrune=fox.x;
+ }
+}
+function panel(title,body,buttons){results.hidden=true;heading.textContent=title;description.textContent=body;actions.replaceChildren();buttons.forEach(([label,fn])=>{let b=document.createElement('button');b.textContent=label;b.onclick=fn;actions.append(b)});overlay.hidden=false;pause.hidden=state!=='play'}
+function title(){reset();state='title';panel('春日森林小狐狸','每 10 秒速度增至 1.2 倍。\n跳躍閃避種子，黃色果實可恢復一顆心！',[['開始遊戲',start]])}
+function start(){reset();state='play';overlay.hidden=true;pause.hidden=false;last=0;canvas.focus()}
+function toggle(){if(state==='play'){state='pause';panel('遊戲暫停','休息一下，再繼續奔跑。',[['繼續',resume],['從起點重來',start],['回標題',title]])}else if(state==='pause')resume()}
+function resume(){state='play';overlay.hidden=true;pause.hidden=false;last=0}
+function finish(){
+ state='lose';panel('你的成績','',[['重新開始',start],['回標題',title]]);
+ const current={score,fruit:fruitCount,time:Math.floor(elapsed),distance};
+ for(const key of Object.keys(best))best[key]=Math.max(best[key],current[key]);
+ try{localStorage.setItem(BEST_KEY,JSON.stringify(best))}catch{}
+ results.replaceChildren();
+ for(const [key,label,unit] of [['score','總分',''],['fruit','果實',' 顆'],['time','時間',' 秒'],['distance','距離',' 公尺']]){
+  const box=document.createElement('div'),name=document.createElement('span'),pair=document.createElement('div');
+  box.className='result-box';name.className='result-label';pair.className='result-pair';name.textContent=label;
+  for(const [caption,value] of [['本次',current[key]],['最佳',best[key]]]){
+   const column=document.createElement('div'),small=document.createElement('span'),number=document.createElement('strong');
+   small.className='result-caption';number.className='result-value';small.textContent=caption;number.textContent=value+unit;
+   column.append(small,number);pair.append(column);
+  }
+  box.append(name,pair);results.append(box);
+ }
+ results.hidden=false;
+}
+function jump(){
+ if(state==='title'||state==='lose'){start();return}
+ if(state==='pause'){resume();return}
+ if(state!=='play')return;
+ if(!fox.ground){jumpBuffer=JUMP_BUFFER_SECONDS;return}
+ if(crouching())return;
+ jumpBuffer=0;fox.vy=JUMP_VY;fox.ground=false;fox.dash=fox.dashRemaining>0;fox.airSpeed=JUMP_SPEED;
+}
+function dash(){
+ if(state!=='play'||fox.dash||fox.dashRemaining>0||fox.drop)return;
+ fox.dash=true;fox.dashRemaining=DASH_DISTANCE;fox.dashTrail=.16;
+ if(!fox.ground){fox.airSpeed=JUMP_SPEED;fox.vy=Math.min(fox.vy,0)}
+}
+function fastDrop(){
+ if(state==='play'&&!fox.ground){fox.dashRemaining=0;fox.drop=true;fox.vy=900}
+}
+function safeReturn(obstacleStart){
+ let x=Math.floor((obstacleStart-GRID)/GRID)*GRID;
+ const unsafe=n=>gaps.some(g=>n>=g.x-20&&n<=g.end+20)||
+  roots.some(r=>Math.abs(n-r)<45)||plants.some(p=>Math.abs(n-p.x)<55)||tunnels.some(t=>n>=t.x-20&&n<=t.end+20);
+ while(x>START&&unsafe(x))x-=GRID;
+ fox.x=Math.max(START,x);fox.y=G-16;fox.vy=0;fox.ground=true;
+ fox.dash=false;fox.dashRemaining=0;fox.dashTrail=0;fox.drop=false;fox.airSpeed=null;fox.safe=fox.x;
+ jumpBuffer=0;
+ seeds=[];
+ cam=Math.max(0,fox.x-260);
+}
+function hit(obstacleStart){
+ if(inv>0||state!=='play')return;
+ health--;inv=5;flash=.15;
+ if(health<=0){finish();return}
+ safeReturn(obstacleStart);
+}
+// Small collision margins make near-edge passes more forgiving.
+const GAP_MARGIN=6,ROOT_HIT_HALF=16,TUNNEL_HIT_HALF=7,SEED_HIT_X=11;
+function floor(x){return inv>0||!gaps.some(g=>x>=g.x+GAP_MARGIN&&x<g.end-GAP_MARGIN)?G:null}
+const tutorialHelp={
+ root:['樹根','按 ↑ 跳過樹根'],
+ tunnel:['樹洞','按住 ↓ 匍匐穿過'],
+ small:['小坑','按 ↑ 跳過小坑'],
+ large:['大坑','按 ↑ 跳躍，再按空白鍵衝刺'],
+ plant:['植物小怪物','按 ↑ 跳過飛來的種子']
+};
+function updateTutorial(realDt){
+ if(tutorial&&fox.x>tutorial.end+35){
+  seenTypes.add(tutorial.kind);tutorial=null;
+ }
+ if(!tutorial){
+  let nearest=null;
+  const consider=(kind,x,end,top,bottom)=>{
+   if(seenTypes.has(kind)||end<fox.x-15||x-fox.x>210)return;
+   if(!nearest||x<nearest.x)nearest={kind,x,end,top,bottom};
+  };
+  for(const x of roots)consider('root',x-27,x+27,G-32,G+3);
+  for(const t of tunnels)consider('tunnel',t.x,t.end,G-250,G+2);
+  for(const g of gaps)consider(g.end-g.x>80?'large':'small',g.x,g.end,G-8,H-8);
+  for(const p of plants)consider('plant',p.x-18,p.x+18,G-53,G+2);
+  tutorial=nearest;
+ }
+ const target=tutorial ? .70 : 1;
+ timeScale+= (target-timeScale)*Math.min(1,realDt*5);
+}
+function drawTutorial(){
+ if(!tutorial||state!=='play')return;
+ const {x,end,top,bottom,kind}=tutorial;
+ c.save();
+ c.strokeStyle='#ffffff';c.lineWidth=2.5;c.setLineDash([8,6]);
+ c.strokeRect(x-cam-3,top,end-x+6,bottom-top);
+ c.setLineDash([]);
+ const [name,help]=tutorialHelp[kind];
+ const width=kind==='large'?260:218,height=58;
+ const right=end-cam+13,left=x-cam-width-13;
+ const bx=right+width<W-12?right:Math.max(12,left);
+ const by=Math.max(78,Math.min(310,top-64));
+ c.fillStyle='rgba(36,58,44,.88)';c.fillRect(bx,by,width,height);
+ c.strokeStyle='rgba(255,255,255,.8)';c.lineWidth=1;c.strokeRect(bx,by,width,height);
+ text(name,bx+12,by+17,17,'#ffffff');
+ text(help,bx+12,by+42,15,'#ffffff');
+ c.restore();
+}
+function updateFruitHint(){
+ if(fruitHintSeen)return;
+ if(fruitHint&&(fruitHint.got||fox.x>fruitHint.x+25)){
+  fruitHintSeen=true;fruitHint=null;return;
+ }
+ if(!fruitHint){
+  for(const f of fruits){
+   if(f.got||f.x<fox.x-15||f.x>fox.x+210)continue;
+   if(!fruitHint||f.x<fruitHint.x)fruitHint=f;
+  }
+ }
+}
+function drawFruitHint(){
+ if(!fruitHint||state!=='play')return;
+ const f=fruitHint,x=f.x-cam,y=f.y;
+ c.save();c.strokeStyle='#ffffff';c.lineWidth=2.5;c.setLineDash([6,5]);
+ c.strokeRect(x-15,y-18,30,32);c.setLineDash([]);
+ const width=218,height=58;
+ const bx=x+20+width<W-12?x+20:Math.max(12,x-width-20);
+ const by=tutorial?92:Math.max(78,Math.min(310,y-68));
+ c.fillStyle='rgba(36,58,44,.88)';c.fillRect(bx,by,width,height);
+ c.strokeStyle='rgba(255,255,255,.8)';c.lineWidth=1;c.strokeRect(bx,by,width,height);
+ text('森林果實',bx+12,by+17,17,'#ffffff');
+ text('碰觸收集可得分，黃果回血',bx+12,by+42,14,'#ffffff');
+ c.restore();
+}
+function update(dt){
+ if(state!=='play')return;
+ elapsed+=dt;speed=speedAt(elapsed);inv=Math.max(0,inv-dt);flash=Math.max(0,flash-dt);
+ jumpBuffer=Math.max(0,jumpBuffer-dt);
+ fox.dashTrail=Math.max(0,fox.dashTrail-dt);
+ if(nextChunk<fox.x+W*1.25)generateCourse();
+ let bottom=fox.y+16;
+ // Advance airborne motion in distance-scaled time. The jump and dash keep
+ // their fixed travel distances while the world scrolls at the current pace.
+ const motionScale=speed/BASE_SPEED;
+ const motionDt=dt*motionScale;
+ const actionDt=(fox.airSpeed!==null||fox.drop)?motionDt:dt;
+ if(!fox.drop){
+  let normalDt=dt;
+  if(fox.dashRemaining>0){
+   const dashVelocity=Math.max(speed,JUMP_SPEED*motionScale)+DASH_BONUS;
+   const dashDt=Math.min(dt,fox.dashRemaining/dashVelocity);
+   const travel=dashVelocity*dashDt;
+   fox.x+=travel;fox.dashRemaining=Math.max(0,fox.dashRemaining-travel);
+   if(fox.dashRemaining<1e-8)fox.dashRemaining=0;
+   normalDt-=dashDt;
+  }
+  if(normalDt>0){
+   if(fox.airSpeed!==null)fox.x+=fox.airSpeed*(normalDt*motionScale);
+   else fox.x+=speed*normalDt;
+  }
+ }
+ fox.vy+=GRAVITY*actionDt;fox.y+=fox.vy*actionDt;fox.ground=false;
+ let f=floor(fox.x);
+ if(f!==null&&fox.vy>=0&&bottom<=f&&fox.y+16>=f){
+  fox.y=f-16;fox.vy=0;fox.ground=true;fox.dash=fox.dashRemaining>0;
+  fox.drop=false;fox.airSpeed=null;fox.safe=fox.x;
+  if(jumpBuffer>0&&!crouching()){
+   jump();
+  }
+ }
+ if(fox.y>H+26){const gap=gaps.find(g=>fox.x>=g.x&&fox.x<g.end);hit(gap?gap.x:fox.safe);return}
+ if(inv<=0)for(const x of roots){if(Math.abs(fox.x-x)<ROOT_HIT_HALF&&fox.y+13>G-11){hit(x-27);return}}
+ if(inv<=0&&!crouching())for(const tunnel of tunnels){
+  if(fox.x+TUNNEL_HIT_HALF>tunnel.x&&fox.x-TUNNEL_HIT_HALF<tunnel.end){hit(tunnel.x);return}
+ }
+ if(state!=='play')return;
+ for(const p of plants){
+  const d=p.x-fox.x;
+  if(d>0&&d<420){
+   p.fire-=dt;
+   if(p.fire<=0){seeds.push({x:p.x-16,y:G-15,source:p.x-25,velocity:-122.4});p.fire=2}
+  }else p.fire=0;
+ }
+ for(let i=seeds.length-1;i>=0;i--){
+  const s=seeds[i];
+  if(fox.x>=s.source+25||s.x<=fox.x-W||s.x>=fox.x+W*2||s.x<=START-500){seeds.splice(i,1);continue}
+  s.x+=s.velocity*dt;
+  if(inv<=0&&Math.abs(s.x-fox.x)<SEED_HIT_X&&Math.abs(s.y-fox.y)<(crouching()?7:15)){hit(s.source);return}
+ }
+ for(const f of fruits){if(!f.got&&Math.abs(fox.x-f.x)<22&&Math.abs(fox.y-f.y)<23){
+  f.got=true;fruitCount++;if(f.gold)health=Math.min(MAX_HEALTH,health+1);
+ }}
+ updateFruitHint();
+ distance=Math.floor(Math.max(0,fox.x-START)/10);score=distance+fruitCount*100;
+ cam=Math.max(0,fox.x-260);
+}
+const treeSprites=new Map(),groundTiles=[];
+let hollowSprite=null,rootSprite=null;
+function makeHollowSprite(){
+ const image=document.createElement('canvas');image.width=180;image.height=258;
+ const g=image.getContext('2d');
+ const box=(x,y,w,h,color)=>{g.fillStyle=color;g.fillRect(x,y,w,h)};
+ const oval=(x,y,rx,ry,color)=>{g.fillStyle=color;g.beginPath();g.ellipse(x,y,rx,ry,0,0,Math.PI*2);g.fill()};
+ const shape=(color,draw)=>{g.fillStyle=color;g.beginPath();draw();g.closePath();g.fill()};
+ // Warm, gently tapered trunk with a broad base.
+ shape('#946440',()=>{g.moveTo(44,258);g.quadraticCurveTo(65,245,67,204);g.lineTo(70,94);g.lineTo(108,94);g.lineTo(113,205);g.quadraticCurveTo(119,245,136,258)});
+ shape('#aa774b',()=>{g.moveTo(52,253);g.quadraticCurveTo(71,230,73,199);g.lineTo(76,104);g.lineTo(96,104);g.lineTo(101,224);g.quadraticCurveTo(110,244,122,253)});
+ shape('#b88a56',()=>{g.moveTo(76,112);g.lineTo(82,112);g.quadraticCurveTo(79,175,78,215);g.lineTo(70,234);g.quadraticCurveTo(75,190,76,112)});
+ shape('#815435',()=>{g.moveTo(102,115);g.lineTo(109,111);g.lineTo(112,218);g.lineTo(124,243);g.quadraticCurveTo(108,235,103,209)});
+ oval(91,171,6,10,'#875839');oval(91,170,3,6,'#b98a58');
+ // The hollow runs through the trunk, with shaded openings at both ends.
+ shape('#c29360',()=>{g.moveTo(44,258);g.quadraticCurveTo(47,236,59,236);g.lineTo(120,236);g.quadraticCurveTo(133,238,136,258)});
+ shape('#49372a',()=>{g.moveTo(47,258);g.quadraticCurveTo(51,240,61,240);g.lineTo(119,240);g.quadraticCurveTo(129,241,133,258)});
+ shape('#644731',()=>{g.moveTo(53,255);g.quadraticCurveTo(56,246,64,245);g.lineTo(116,245);g.quadraticCurveTo(124,246,128,255)});
+ oval(90,257,37,2,'#765339');
+ shape('#90613e',()=>{g.moveTo(42,258);g.quadraticCurveTo(60,250,70,231);g.lineTo(71,249);g.lineTo(62,258)});
+ shape('#90613e',()=>{g.moveTo(138,258);g.quadraticCurveTo(119,249,109,230);g.lineTo(109,248);g.lineTo(120,258)});
+ oval(60,249,9,3,'#79a65c');oval(120,248,8,3,'#78a45b');
+ // Rounded, overlapping spring-green foliage like the forest backdrop.
+ oval(91,78,49,29,'#659d60');oval(63,72,32,27,'#76ac68');
+ oval(91,55,37,32,'#79b46d');oval(120,70,34,28,'#6da664');
+ oval(69,65,25,22,'#83b973');oval(101,46,23,18,'#8ac278');
+ oval(129,62,19,17,'#7bb36c');oval(54,79,19,17,'#78ae6a');
+ box(65,55,8,3,'#a5ca82');box(87,37,9,3,'#a5cf84');box(124,54,6,3,'#9bc77c');
+ oval(78,77,3,3,'#e5c979');oval(113,78,3,3,'#e5c979');
+ return image;
+}
+function drawHollowTree(t){
+ if(!hollowSprite)hollowSprite=makeHollowSprite();
+ c.drawImage(hollowSprite,t.x-44,G-258);
+}
+function drawHollowForeground(){
+ if(!crouching())return;
+ for(const t of tunnels){
+  const left=Math.max(t.x+5,fox.x-34),right=Math.min(t.end-5,fox.x+30);
+  if(right<=left)continue;
+  c.save();
+  // Shade only the part of the fox travelling inside the hollow.
+  c.fillStyle='rgba(70,43,25,.20)';c.fillRect(left,G-19,right-left,19);
+  c.fillStyle='#a97a4d';
+  c.beginPath();c.moveTo(t.x+3,G-19);c.quadraticCurveTo(t.x+8,G-18,t.x+9,G-11);
+  c.lineTo(t.x+6,G-13);c.lineTo(t.x+3,G-19);c.fill();
+  c.beginPath();c.moveTo(t.end-3,G-19);c.quadraticCurveTo(t.end-8,G-18,t.end-9,G-11);
+  c.lineTo(t.end-6,G-13);c.lineTo(t.end-3,G-19);c.fill();
+  c.restore();
+ }
+}
+function drawForestRoot(x){
+ if(!rootSprite){
+  const image=document.createElement('canvas');image.width=64;image.height=36;
+  const g=image.getContext('2d');
+  const shape=(color,draw)=>{g.fillStyle=color;g.beginPath();draw();g.closePath();g.fill()};
+  const oval=(x,y,rx,ry,color)=>{g.fillStyle=color;g.beginPath();g.ellipse(x,y,rx,ry,0,0,Math.PI*2);g.fill()};
+  shape('#805638',()=>{g.moveTo(3,34);g.quadraticCurveTo(14,31,20,20);g.quadraticCurveTo(25,8,31,7);g.quadraticCurveTo(37,7,42,19);g.quadraticCurveTo(48,29,61,34)});
+  shape('#a77748',()=>{g.moveTo(8,32);g.quadraticCurveTo(19,28,24,19);g.quadraticCurveTo(28,10,32,11);g.quadraticCurveTo(38,15,40,23);g.quadraticCurveTo(46,30,56,32)});
+  shape('#c1945d',()=>{g.moveTo(17,29);g.quadraticCurveTo(25,23,29,15);g.quadraticCurveTo(33,11,35,15);g.quadraticCurveTo(27,20,23,28)});
+  shape('#8d603c',()=>{g.moveTo(31,30);g.quadraticCurveTo(35,22,35,17);g.quadraticCurveTo(39,23,46,29)});
+  oval(26,16,6,3,'#78a65a');oval(31,13,5,3,'#92b969');oval(43,25,5,2,'#77a359');
+  image.getContext('2d').fillStyle='#a5c878';g.fillRect(23,14,5,2);
+  rootSprite=image;
+ }
+ c.drawImage(rootSprite,x-32,G-34);
+}const signSprites=new Map();
+function distanceSign(n){
+ if(signSprites.has(n))return signSprites.get(n);
+ const image=document.createElement('canvas');image.width=116;image.height=94;
+ const g=image.getContext('2d');
+ const box=(x,y,w,h,color)=>{g.fillStyle=color;g.fillRect(x,y,w,h)};
+ // Oak post, shaded edge and a small grass tuft at its base.
+ box(53,29,11,65,'#553b29');box(55,29,7,64,'#a56b38');
+ box(56,34,2,56,'#cf9755');box(60,56,2,14,'#794a2d');
+ box(47,90,24,4,'#587d43');box(49,86,4,5,'#83ad57');box(65,87,5,4,'#9cbd65');
+ // Two rough-cut planks with warm highlights and visible wood grain.
+ box(8,15,101,52,'#563824');box(5,20,5,39,'#563824');
+ box(10,18,96,22,'#bd8044');box(8,41,98,22,'#ad703a');
+ box(11,19,93,3,'#e0a65e');box(10,42,94,3,'#d69951');
+ box(12,37,93,3,'#86502d');box(11,60,94,3,'#78472b');
+ for(const [x,y,w] of [[14,27,12],[83,26,17],[17,51,12],[87,53,13],[32,23,8],[72,58,9]]){
+  box(x,y,w,2,'#91552e');box(x+2,y+2,Math.max(3,w-5),1,'#d3934d');
+ }
+ for(const x of [13,99])for(const y of [24,54]){
+  box(x,y,5,5,'#62432c');box(x+1,y,3,2,'#efd090');
+ }
+ // Moss and a leaf sprout soften the top edge.
+ box(13,14,20,4,'#527b3e');box(16,12,12,4,'#85aa50');
+ box(91,12,3,6,'#527b3e');box(86,10,6,4,'#86ad52');box(94,8,6,4,'#a8c46b');
+ // A pale inset keeps the lettering readable against the wood grain.
+ box(16,29,84,26,'#684329');box(18,31,80,22,'#f5dba3');
+ g.font='800 16px "Microsoft JhengHei",system-ui,sans-serif';
+ g.textAlign='center';g.textBaseline='middle';g.fillStyle='#49301f';
+ g.fillText((n*500)+' 公尺',58,42,76);
+ if(signSprites.size>=12)signSprites.delete(signSprites.keys().next().value);
+ signSprites.set(n,image);return image;
+}
+function makeTreeSprite(tone){
+ const image=document.createElement('canvas');image.width=110;image.height=160;
+ const g=image.getContext('2d');
+ const box=(x,y,w,h,color)=>{g.fillStyle=color;g.fillRect(x,y,w,h)};
+ const oval=(x,y,rx,ry,color)=>{g.fillStyle=color;g.beginPath();g.ellipse(x,y,rx,ry,0,0,Math.PI*2);g.fill()};
+ box(48,56,14,94,'#916e4e');oval(55,41,38,37,tone);
+ oval(32,55,25,25,'#8dc584');oval(80,50,27,28,tone);
+ box(39,30,8,4,'#add796');box(67,59,4,4,'#eecb79');
+ return image;
+}
+function tree(x,y,s,tone){
+ if(!treeSprites.has(tone))treeSprites.set(tone,makeTreeSprite(tone));
+ c.drawImage(treeSprites.get(tone),Math.round(x-55*s),Math.round(y-150*s),110*s,160*s);
+}
+function groundTile(n){
+ if(groundTiles[n])return groundTiles[n];
+ const image=document.createElement('canvas');image.width=32;image.height=132;
+ const g=image.getContext('2d');
+ const box=(x,y,w,h,color)=>{g.fillStyle=color;g.fillRect(x,y,w,h)};
+ box(0,10,32,116,'#986846');box(0,18,32,6,'#b48759');box(0,6,32,12,'#7ab968');
+ box(5,2,4,4,'#87c772');box(17,33+n*8,7,3,'#82563b');
+ if(n===1){box(11,0,2,8,'#548c4b');box(8,0,7,5,'#f5d284')}
+ groundTiles[n]=image;return image;
+}
+function foxArt(x,y){
+ c.save();c.translate(x,y);let step=fox.ground&&state==='play'?Math.sin(clock*15)*3:0;
+ poly([[-13,3],[-25,-4],[-30,-12],[-22,-12],[-11,-5],[-5,1]],'#b64f2e');
+ poly([[-30,-12],[-24,-12],[-20,-6],[-26,-7]],'#fff0c9');
+ rect(-12,-5,23,15,'#d86836');rect(-9,-7,16,4,'#ed8243');
+ poly([[3,-8],[6,-19],[11,-11],[17,-18],[20,-6],[24,0],[15,5],[5,2]],'#e67939');
+ poly([[7,-1],[16,1],[24,-2],[20,4],[11,8],[3,6]],'#fff0c9');
+ rect(15,-8,3,3,'#283b31');rect(22,-2,3,3,'#283b31');
+ rect(-10,9,5,6+Math.round(step),'#713d2c');rect(6,9,5,6-Math.round(step),'#713d2c');c.restore();
+}
+function crawlArt(x){
+ c.save();c.translate(Math.round(x),G);
+ const stride=Math.round(Math.sin(clock*19)*3);
+ // Tail lies behind the body, with the head and paws close to the ground.
+ poly([[-12,-8],[-23,-13],[-33,-10],[-29,-5],[-16,-3],[-8,-5]],'#b64f2e');
+ poly([[-33,-10],[-26,-11],[-22,-7],[-29,-6]],'#fff0c9');
+ ellipse(-2,-7,17,6,'#d86836');rect(-12,-12,20,3,'#ed8243');
+ poly([[7,-10],[11,-17],[15,-11],[20,-15],[23,-8],[28,-5],[20,-2],[8,-4]],'#e67939');
+ poly([[11,-6],[22,-5],[28,-7],[24,-2],[13,-2]],'#fff0c9');
+ rect(19,-10,3,3,'#283b31');rect(26,-6,3,3,'#283b31');
+ rect(-12+stride,-3,8,3,'#713d2c');rect(7-stride,-3,10,3,'#713d2c');
+ c.restore();
+}
+function drawDistanceSigns(){
+ const markerStep=500*UNITS_PER_METER;
+ const blocked=v=>gaps.some(g=>v>=g.x-65&&v<=g.end+65)||
+  roots.some(r=>Math.abs(v-r)<90)||plants.some(p=>Math.abs(v-p.x)<80)||
+  tunnels.some(t=>v>=t.x-70&&v<=t.end+70);
+ for(let n=Math.max(1,Math.floor((cam-START-650)/markerStep));;n++){
+  const target=START+n*markerStep;
+  if(target>cam+W+650)break;
+  let x=target;
+  // Find the nearest clear patch of ground for the entire signboard.
+  for(let d=0;d<=640&&blocked(x);d+=8){
+   if(!blocked(target-d))x=target-d;
+   else if(!blocked(target+d))x=target+d;
+  }
+  if(!blocked(x)&&x>=cam-70&&x<=cam+W+70)c.drawImage(distanceSign(n),x-58,G-94);
+ }
+}
+function draw(){
+ c.fillStyle=skyGradient;c.fillRect(0,0,W,H);
+ ellipse(780,112,40,40,'#fff1b5');
+ for(let i=0;i<6;i++){let x=((i*235-cam*.09)%1410+1410)%1410-100;ellipse(x,96+(i%3)*26,48,10,'#e6f4d9');ellipse(x-8,89+(i%3)*26,25,11,'#e6f4d9')}
+ for(let layer=0;layer<2;layer++){
+  let speed=layer?.35:.15, spacing=layer?150:240,off=cam*speed;
+  for(let i=Math.floor(off/spacing)-1;i<Math.floor(off/spacing)+9;i++){let x=i*spacing-off;ellipse(x,390,spacing,layer?67:110,layer?'#91c78e':'#a9d8ad')}
+ }
+ let off=cam*.57;
+ for(let i=Math.floor(off/125)-1;i<Math.floor(off/125)+10;i++)tree(i*125-off,411, .75+((i%3+3)%3)*.12, i%2?'#64a871':'#75b47a');
+ c.save();c.translate(-cam,0);
+ rect(cam,G,W,H-G,'#655a42');
+ const edges=[cam,...gaps.filter(g=>g.end>cam&&g.x<cam+W).flatMap(g=>[Math.max(cam,g.x),Math.min(cam+W,g.end)]),cam+W];
+ for(let i=0;i<edges.length-1;i+=2){
+  const a=edges[i],b=edges[i+1];if(b<=a)continue;
+  c.save();c.beginPath();c.rect(a,G-10,b-a,H-G+10);c.clip();
+ for(let x=Math.floor(a/32)*32;x<b;x+=32){
+  const n=((x/32)%5+5)%5;c.drawImage(groundTile(n),x,G-10);
+ }
+  c.restore();
+ }
+ for(const g of gaps){if(g.end<cam||g.x>cam+W)continue;rect(g.x-4,G-4,5,15,'#75523a');rect(g.end,G-4,5,15,'#75523a')}
+ for(const x of roots){
+  if(x<cam-40||x>cam+W+40)continue;
+  drawForestRoot(x);
+ }
+ for(const t of tunnels){
+  if(t.end<cam-30||t.x>cam+W+30)continue;
+  drawHollowTree(t);
+ }
+ for(const p of plants){
+  if(p.x<cam-40||p.x>cam+W+40)continue;
+  rect(p.x-13,G-8,26,8,'#587b38');rect(p.x-3,G-32,6,27,'#4c853e');
+  ellipse(p.x-10,G-20,9,5,'#74ad46');ellipse(p.x+10,G-14,9,5,'#74ad46');
+  ellipse(p.x,G-37,15,13,'#668d38');ellipse(p.x,G-38,11,9,'#c3cf58');
+  ellipse(p.x-9,G-39,5,6,'#66512e');ellipse(p.x+9,G-39,5,6,'#66512e');
+  rect(p.x-5,G-42,3,3,'#fff2a9');rect(p.x+3,G-42,3,3,'#fff2a9');
+  ellipse(p.x,G-33,6,4,'#573d29');
+ }
+ for(const s of seeds){ellipse(s.x,s.y,8,5,'#79502d');ellipse(s.x-2,s.y-2,5,3,'#f4c369')}
+ for(const f of fruits){if(f.got||f.x<cam-20||f.x>cam+20+W)continue;let y=f.y+Math.sin(clock*3+f.x)*2;ellipse(f.x,y,9,10,f.gold?'#c88a21':'#c74e42');ellipse(f.x-2,y-3,5,6,f.gold?'#ffe36b':'#f1794c');rect(f.x-1,y-13,3,5,'#765b37');rect(f.x+2,y-13,6,3,'#6a9d4c');if(f.gold)text('+',f.x,y+1,12,'#fff7c8','center')}
+ drawDistanceSigns();
+ c.save();
+ if(inv>0)c.filter='sepia(1) saturate(4) brightness(1.25)';
+ if(crouching())crawlArt(fox.x);
+ else foxArt(fox.x,fox.y);
+ c.restore();
+ drawHollowForeground();
+ if(inv>0){
+  for(let i=0;i<5;i++){
+   const phase=(clock*1.8+i*.2)%1;
+   const x=fox.x-30+((i*19)%55),y=fox.y+12-phase*47;
+   rect(x-3,y-1,6,2,'#fff3a3');rect(x-1,y-3,2,6,'#fff3a3');
+  }
+ }
+ if(fox.dashRemaining>0||fox.dashTrail>0){for(let i=1;i<5;i++)rect(fox.x-20-i*9,fox.y-6+i*3,7,3,'#fff0ad')}
+ c.restore();
+ rect(18,14,924,52,'#294b3e');rect(22,18,916,2,'#e8d8ab');
+ text('生命',36,41,18,'#fff0c7');text('♥'.repeat(health)+'♡'.repeat(MAX_HEALTH-health),88,41,23,'#ff8d75');
+ text('果實 '+fruitCount,240,41,18,'#fff0c7');text('分數 '+score,375,41,18,'#fff7df');
+ if(inv>0){rect(20,H-40,188,28,'#6d5425');text('無敵 '+inv.toFixed(1)+' 秒',30,H-26,16,'#fff2a1')}
+ drawTutorial();drawFruitHint();
+ if(flash>0){c.fillStyle='#fff1c955';c.fillRect(0,0,W,H)}
+}
+function frame(t){
+ const dt=last?Math.max(0,(t-last)/1000):0;last=t;clock+=dt;
+ if(state==='play'){
+  updateTutorial(dt);
+  accumulator+=dt*timeScale;
+  while(accumulator>=PHYSICS_STEP&&state==='play'){
+   previousPose={x:fox.x,y:fox.y,cam};
+   let remaining=PHYSICS_STEP;
+   while(remaining>1e-8&&state==='play'){
+    const step=Math.min(remaining,12/(Math.max(speed,JUMP_SPEED*speed/BASE_SPEED)+DASH_BONUS));
+    update(step);remaining-=step;
+   }
+   // Respawns are teleports and should never be interpolated across the map.
+   if(fox.x<previousPose.x){previousPose={x:fox.x,y:fox.y,cam}}
+   accumulator-=PHYSICS_STEP;
+  }
+ }else{accumulator=0;previousPose=null}
+ if(previousPose&&state==='play'){
+  const alpha=Math.max(0,Math.min(1,accumulator/PHYSICS_STEP));
+  const actualFox=fox,actualCam=cam;
+  fox={...actualFox,x:previousPose.x+(actualFox.x-previousPose.x)*alpha,
+   y:previousPose.y+(actualFox.y-previousPose.y)*alpha};
+  cam=previousPose.cam+(actualCam-previousPose.cam)*alpha;
+  draw();fox=actualFox;cam=actualCam;
+ }else draw();
+ requestAnimationFrame(frame);
+}
+document.addEventListener('keydown',e=>{
+ if(e.code==='ArrowDown'){if(state==='play')e.preventDefault();if(!e.repeat)fastDrop();keyboardCrouch=true;return}
+ if(['ArrowUp','Space','Escape','KeyP','KeyR','Enter'].includes(e.code)){
+  if(e.code==='Space'&&document.activeElement instanceof HTMLButtonElement&&state!=='play')return;
+  e.preventDefault();if(e.repeat)return;
+  if(e.code==='ArrowUp')jump();else if(e.code==='Space')dash();
+  else if(e.code==='Escape'||e.code==='KeyP')toggle();
+  else if(e.code==='KeyR'&&(state==='pause'||state==='lose'))start();
+  else if(e.code==='Enter'){if(state==='title'||state==='lose')start();else if(state==='pause')title()}
+ }
+});
+document.addEventListener('keyup',e=>{if(e.code==='ArrowDown')keyboardCrouch=false});
+window.addEventListener('blur',()=>{keyboardCrouch=touchCrouch=false});
+const crouchButton=document.querySelector('#crouch');
+crouchButton.addEventListener('pointerdown',e=>{e.preventDefault();fastDrop();touchCrouch=true;crouchButton.setPointerCapture(e.pointerId)});
+for(const event of ['pointerup','pointercancel','lostpointercapture'])crouchButton.addEventListener(event,()=>{touchCrouch=false});
+pause.onclick=toggle;document.querySelector('#jump').onclick=jump;document.querySelector('#dash').onclick=dash;
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&state==='play')toggle()});
+title();requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
