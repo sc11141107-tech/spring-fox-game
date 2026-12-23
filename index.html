@@ -51,6 +51,7 @@ c.imageSmoothingEnabled=false;
 const skyGradient=c.createLinearGradient(0,0,0,H);
 skyGradient.addColorStop(0,'#a9e4d4');skyGradient.addColorStop(1,'#f2efb9');
 const EASY_END=START+500*UNITS_PER_METER,PLANT_START=START+1000*UNITS_PER_METER;
+const GOLD_INV_START=START+2000*UNITS_PER_METER,GOLD_INV_SECONDS=3;
 let gaps=[],roots=[],tunnels=[],plants=[],seeds=[],fruits=[],nextGoldBlock=0,nextChunk=0,nextSpecial=0,specialKind='tunnel',speed=BASE_SPEED,keyboardCrouch=false,touchCrouch=false;
 let lastRootX=-Infinity;
 let nextGoldTarget=0;
@@ -157,7 +158,7 @@ function generateCourse(){
  }
 }
 function panel(title,body,buttons){results.hidden=true;heading.textContent=title;description.textContent=body;actions.replaceChildren();buttons.forEach(([label,fn])=>{let b=document.createElement('button');b.textContent=label;b.onclick=fn;actions.append(b)});overlay.hidden=false;pause.hidden=state!=='play'}
-function title(){reset();state='title';panel('春日森林小狐狸','每 10 秒速度增至 1.2 倍。\n跳躍閃避種子，黃色果實可恢復一顆心！',[['開始遊戲',start]])}
+function title(){reset();state='title';panel('春日森林小狐狸','每 10 秒速度增至 1.2 倍。\n跳躍閃避種子，黃果可回血，2000 公尺後可獲得 3 秒無敵！',[['開始遊戲',start]])}
 function start(){reset();state='play';overlay.hidden=true;pause.hidden=false;last=0;canvas.focus()}
 function toggle(){if(state==='play'){state='pause';panel('遊戲暫停','休息一下，再繼續奔跑。',[['繼續',resume],['從起點重來',start],['回標題',title]])}else if(state==='pause')resume()}
 function resume(){state='play';overlay.hidden=true;pause.hidden=false;last=0}
@@ -282,7 +283,7 @@ function drawFruitHint(){
  c.fillStyle='rgba(36,58,44,.88)';c.fillRect(bx,by,width,height);
  c.strokeStyle='rgba(255,255,255,.8)';c.lineWidth=1;c.strokeRect(bx,by,width,height);
  text('森林果實',bx+12,by+17,17,'#ffffff');
- text('碰觸收集可得分，黃果回血',bx+12,by+42,14,'#ffffff');
+ text(f.gold?(f.x>=GOLD_INV_START?'黃果：無敵 3 秒':'黃果：恢復一顆心'):'碰觸收集可得分',bx+12,by+42,14,'#ffffff');
  c.restore();
 }
 function update(dt){
@@ -341,7 +342,10 @@ function update(dt){
   if(inv<=0&&Math.abs(s.x-fox.x)<SEED_HIT_X&&Math.abs(s.y-fox.y)<(crouching()?7:15)){hit(s.source);return}
  }
  for(const f of fruits){if(!f.got&&Math.abs(fox.x-f.x)<22&&Math.abs(fox.y-f.y)<23){
-  f.got=true;fruitCount++;if(f.gold)health=Math.min(MAX_HEALTH,health+1);
+  f.got=true;fruitCount++;if(f.gold){
+   if(f.x>=GOLD_INV_START)inv=Math.max(inv,GOLD_INV_SECONDS);
+   else health=Math.min(MAX_HEALTH,health+1);
+  }
  }}
  updateFruitHint();
  distance=Math.floor(Math.max(0,fox.x-START)/10);score=distance+fruitCount*100;
