@@ -33,7 +33,7 @@ footer{display:flex;justify-content:space-between;align-items:center;gap:8px;fle
 <button id="pause" hidden>暫停</button>
 <div id="overlay"><article><h1 id="heading">春日森林小狐狸</h1><p id="description"></p><div id="results" hidden aria-label="遊戲成績"></div><div class="actions" id="actions"></div></article></div>
 </div>
-<footer><span>↑ 跳躍　·　空白鍵 衝刺　·　↓ 匍匐／快速落地　·　Esc / P 暫停</span><div id="touch"><button id="jump">跳躍</button><button id="dash">衝刺</button><button id="crouch">按住匍匐</button></div></footer>
+<footer><span>↑ 跳躍　·　空白鍵 衝刺　·　↓ 匍匐／快速落地　·　Esc / P 暫停</span><button id="music" type="button" aria-pressed="true">♪ 配樂開</button><div id="touch"><button id="jump">跳躍</button><button id="dash">衝刺</button><button id="crouch">按住匍匐</button></div></footer>
 </main>
 <script>
 (()=>{
@@ -41,6 +41,71 @@ const canvas=document.querySelector('#screen'),c=canvas.getContext('2d');
 const overlay=document.querySelector('#overlay'),heading=document.querySelector('#heading'),description=document.querySelector('#description'),actions=document.querySelector('#actions'),pause=document.querySelector('#pause');
 const results=document.querySelector('#results');
 const BEST_KEY='spring-fox-run-best-v1';
+const musicButton=document.querySelector('#music');
+let audio=null,musicBus=null,musicTimer=null,musicStep=0,nextNote=0,musicEnabled=true;
+try{musicEnabled=localStorage.getItem('spring-fox-music')!=='off'}catch{}
+const musicChords=[[60,64,67],[57,60,64],[53,57,60],[55,59,62],[60,64,67],[53,57,60],[57,60,64],[55,59,62]];
+const musicMelody=[
+ [72,0,76,79,76,0,74,72],[69,0,72,76,74,72,69,0],
+ [72,0,69,67,69,72,77,0],[74,71,67,0,69,71,74,0],
+ [76,79,81,79,76,74,72,0],[77,0,76,72,69,72,74,0],
+ [76,72,69,72,76,79,76,0],[74,71,67,69,71,74,72,0]
+];
+const eighth=60/104/2;
+function note(midi,time,length,volume,type,bus){
+ if(!midi)return;
+ const osc=audio.createOscillator(),env=audio.createGain();
+ osc.type=type;osc.frequency.value=440*Math.pow(2,(midi-69)/12);
+ env.gain.setValueAtTime(0,time);
+ env.gain.linearRampToValueAtTime(volume,time+.018);
+ env.gain.exponentialRampToValueAtTime(.0001,time+length);
+ osc.connect(env);env.connect(bus);osc.start(time);osc.stop(time+length+.01);
+ osc.onended=()=>{osc.disconnect();env.disconnect()};
+}
+function scheduleMusic(){
+ if(!audio||!musicBus||audio.state!=='running')return;
+ if(nextNote<audio.currentTime)nextNote=audio.currentTime+.04;
+ while(nextNote<audio.currentTime+.15){
+  const bar=Math.floor(musicStep/8)%musicChords.length,step=musicStep%8;
+  const chord=musicChords[bar];
+  note(musicMelody[bar][step],nextNote,eighth*1.65,.055,'sine',musicBus);
+  if(step===0||step===4)note(chord[0]-24,nextNote,eighth*3.3,.048,'triangle',musicBus);
+  if(step===2||step===6){
+   note(chord[1],nextNote,eighth*1.8,.022,'triangle',musicBus);
+   note(chord[2],nextNote,eighth*1.8,.018,'sine',musicBus);
+  }
+  nextNote+=eighth;musicStep=(musicStep+1)%(musicChords.length*8);
+ }
+}
+function stopMusic(){
+ if(musicTimer!==null){clearInterval(musicTimer);musicTimer=null}
+ if(musicBus){
+  const old=musicBus;musicBus=null;
+  old.gain.setTargetAtTime(0,audio.currentTime,.015);
+  setTimeout(()=>old.disconnect(),100);
+ }
+}
+function playMusic(){
+ if(!musicEnabled||state!=='play'||musicBus)return;
+ const Audio=window.AudioContext||window.webkitAudioContext;
+ if(!Audio)return;
+ try{
+  if(!audio)audio=new Audio();
+  if(audio.state==='suspended')audio.resume().catch(()=>{});
+  musicBus=audio.createGain();musicBus.gain.value=.65;musicBus.connect(audio.destination);
+  nextNote=audio.currentTime+.06;scheduleMusic();musicTimer=setInterval(scheduleMusic,40);
+ }catch{stopMusic()}
+}
+function updateMusicButton(){
+ musicButton.textContent=musicEnabled?'♪ 配樂開':'♪ 配樂關';
+ musicButton.setAttribute('aria-pressed',String(musicEnabled));
+}
+musicButton.onclick=()=>{
+ musicEnabled=!musicEnabled;
+ try{localStorage.setItem('spring-fox-music',musicEnabled?'on':'off')}catch{}
+ updateMusicButton();if(musicEnabled)playMusic();else stopMusic();
+};
+updateMusicButton();
 let best={score:0,fruit:0,time:0,distance:0};
 try{
  const saved=JSON.parse(localStorage.getItem(BEST_KEY)||'null');
@@ -158,12 +223,12 @@ function generateCourse(){
  }
 }
 function panel(title,body,buttons){results.hidden=true;heading.textContent=title;description.textContent=body;actions.replaceChildren();buttons.forEach(([label,fn])=>{let b=document.createElement('button');b.textContent=label;b.onclick=fn;actions.append(b)});overlay.hidden=false;pause.hidden=state!=='play'}
-function title(){reset();state='title';panel('春日森林小狐狸','每 10 秒速度增至 1.2 倍。\n跳躍閃避種子，黃果可回血，2000 公尺後可獲得 3 秒無敵！',[['開始遊戲',start]])}
-function start(){reset();state='play';overlay.hidden=true;pause.hidden=false;last=0;canvas.focus()}
-function toggle(){if(state==='play'){state='pause';panel('遊戲暫停','休息一下，再繼續奔跑。',[['繼續',resume],['從起點重來',start],['回標題',title]])}else if(state==='pause')resume()}
-function resume(){state='play';overlay.hidden=true;pause.hidden=false;last=0}
+function title(){stopMusic();reset();state='title';panel('春日森林小狐狸','每 10 秒速度增至 1.2 倍。\n跳躍閃避種子，黃果可回血，2000 公尺後可獲得 3 秒無敵！',[['開始遊戲',start]])}
+function start(){stopMusic();musicStep=0;reset();state='play';playMusic();overlay.hidden=true;pause.hidden=false;last=0;canvas.focus()}
+function toggle(){if(state==='play'){stopMusic();state='pause';panel('遊戲暫停','休息一下，再繼續奔跑。',[['繼續',resume],['從起點重來',start],['回標題',title]])}else if(state==='pause')resume()}
+function resume(){state='play';playMusic();overlay.hidden=true;pause.hidden=false;last=0}
 function finish(){
- state='lose';panel('你的成績','',[['重新開始',start],['回標題',title]]);
+ stopMusic();state='lose';panel('你的成績','',[['重新開始',start],['回標題',title]]);
  const current={score,fruit:fruitCount,time:Math.floor(elapsed),distance};
  for(const key of Object.keys(best))best[key]=Math.max(best[key],current[key]);
  try{localStorage.setItem(BEST_KEY,JSON.stringify(best))}catch{}
